@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "purgeproof"
+version = "0.1.0"
+description = "Read-only, Spark-free Iceberg & Delta Lake GDPR Art. 17 zero-residual verifier and remediation planner."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+authors = [{ name = "Timor Ossevorth" }]
+keywords = ["iceberg", "delta-lake", "parquet", "gdpr", "rtbf", "data-lake", "lakehouse"]
+dependencies = []
+
+[project.optional-dependencies]
+crypto = ["cryptography>=43.0"]
+parquet = ["pyarrow>=18.0", "fastavro>=1.9", "duckdb>=1.1"]
+s3 = ["boto3>=1.35"]
+azure = ["azure-storage-blob>=12.23"]
+gcs = ["google-cloud-storage>=2.18"]
+dev = [
+    "cryptography>=43.0",
+    "pytest>=8.3",
+    "ruff>=0.8",
+    "mypy>=1.13",
+]
+all = [
+    "purgeproof[crypto,parquet,s3,azure,gcs]",
+]
+
+[project.scripts]
+purgeproof = "purgeproof.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/purgeproof"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

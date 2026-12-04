@@ -1,0 +1,32 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PurgeProofStrictlyReadOnlyS3",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:GetObjectVersion",
+        "s3:ListBucket",
+        "s3:ListBucketVersions",
+        "s3:GetBucketVersioning",
+        "s3:GetLifecycleConfiguration"
+      ],
+      "Resource": [
+        "arn:aws:s3:::<TARGET_LAKEHOUSE_BUCKET>",
+        "arn:aws:s3:::<TARGET_LAKEHOUSE_BUCKET>/*"
+      ]
+    },
+    {
+      "Sid": "PurgeProofExplicitDenyAllMutations",
+      "Effect": "Deny",
+      "Action": [
+        "s3:Put*",
+        "s3:Delete*",
+        "s3:AbortMultipartUpload",
+        "s3:RestoreObject"
+      ],
+      "Resource": "*"
+    }
+  ]
+}

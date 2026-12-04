@@ -1,0 +1,10 @@
+{
+  "title": "PurgeProof GCS ReadOnly Auditor",
+  "description": "Strictly read-only custom role for inspecting Iceberg/Delta objects and GCS Soft-Delete generations/policies (zero write/delete permissions).",
+  "stage": "GA",
+  "includedPermissions": [
+    "storage.buckets.get",
+    "storage.objects.get",
+    "storage.objects.list"
+  ]
+}
