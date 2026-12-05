@@ -1,0 +1,93 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-purgeproof
+  labels:
+    app.kubernetes.io/name: purgeproof
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  schedule: {{ .Values.schedule | quote }}
+  concurrencyPolicy: {{ .Values.concurrencyPolicy }}
+  successfulJobsHistoryLimit: {{ .Values.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ .Values.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: purgeproof
+            app.kubernetes.io/instance: {{ .Release.Name }}
+        spec:
+          serviceAccountName: {{ .Values.serviceAccountName }}
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: purgeproof
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              args:
+                - verify
+                - {{ .Values.audit.tableUri | quote }}
+                - --subjects
+                - {{ .Values.audit.subjectsPath | quote }}
+                - --pii-columns
+                - {{ .Values.audit.piiColumns | quote }}
+                - --region
+                - {{ .Values.audit.region | quote }}
+                - --table-name
+                - {{ .Values.audit.tableName | quote }}
+                - --max-concurrency
+                - {{ .Values.audit.maxConcurrency | quote }}
+                - --signing-key-file
+                - /var/run/purgeproof/keys/ed25519.hex
+                - --receipt-out
+                - {{ .Values.audit.receiptOut | quote }}
+                - --bundle-out
+                - {{ .Values.audit.bundleOut | quote }}
+                - --output
+                - json
+                {{- if .Values.audit.prehashed }}
+                - --prehashed
+                {{- end }}
+                {{- if .Values.audit.endpointUrl }}
+                - --endpoint-url
+                - {{ .Values.audit.endpointUrl | quote }}
+                {{- end }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                {{- toYaml .Values.resources | nindent 16 }}
+              volumeMounts:
+                - name: signing-key
+                  mountPath: /var/run/purgeproof/keys
+                  readOnly: true
+                - name: subjects
+                  mountPath: /var/run/purgeproof/subjects
+                  readOnly: true
+                - name: receipts
+                  mountPath: /var/run/purgeproof/receipts
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: signing-key
+              secret:
+                secretName: {{ .Values.signingKeySecretName }}
+                defaultMode: 0400
+            - name: subjects
+              persistentVolumeClaim:
+                claimName: {{ .Values.subjectsPvcName }}
+                readOnly: true
+            - name: receipts
+              persistentVolumeClaim:
+                claimName: {{ .Values.receiptsPvcName }}
+            - name: tmp
+              emptyDir: {}

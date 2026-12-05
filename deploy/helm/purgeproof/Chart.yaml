@@ -1,0 +1,6 @@
+apiVersion: v2
+name: purgeproof
+description: Air-gapped, strictly read-only GDPR Art. 17 Iceberg & Delta Lake verifier CronJob
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

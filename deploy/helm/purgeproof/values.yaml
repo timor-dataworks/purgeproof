@@ -1,0 +1,35 @@
+image:
+  repository: registry.internal.example/purgeproof
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+schedule: "0 3 * * *"
+concurrencyPolicy: Forbid
+successfulJobsHistoryLimit: 3
+failedJobsHistoryLimit: 3
+
+serviceAccountName: purgeproof-readonly
+
+audit:
+  tableUri: "s3://eu-lake-prod/silver/customers"
+  tableName: "prod.customers"
+  piiColumns: "email,iban"
+  region: "eu-central-1"
+  endpointUrl: ""
+  subjectsPath: "/var/run/purgeproof/subjects/erased.txt"
+  prehashed: false
+  maxConcurrency: 32
+  receiptOut: "/var/run/purgeproof/receipts/art17.receipt.json"
+  bundleOut: "/var/run/purgeproof/receipts/art17.bundle.json"
+
+signingKeySecretName: "purgeproof-ed25519-key"
+subjectsPvcName: "purgeproof-subjects-ro"
+receiptsPvcName: "purgeproof-receipts-out"
+
+resources:
+  requests:
+    cpu: "500m"
+    memory: "512Mi"
+  limits:
+    cpu: "2"
+    memory: "1536Mi"
