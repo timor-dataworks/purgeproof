@@ -7,7 +7,7 @@ and the audit report.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 
@@ -23,7 +23,7 @@ class MissingCryptoDependencyError(ReceiptError):
     """Raised when Ed25519 signing/verification is invoked without the `crypto` extra."""
 
 
-class ReceiptVerdict(str, Enum):
+class ReceiptVerdict(StrEnum):
     CLEAN_ZERO_RESIDUAL = "CLEAN_ZERO_RESIDUAL"
     RESIDUAL_DETECTED = "RESIDUAL_DETECTED"
     INCOMPLETE_OPAQUE_STORAGE = "INCOMPLETE_OPAQUE_STORAGE"

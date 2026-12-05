@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +41,7 @@ class LocalStorage:
         if not full.is_file():
             raise ObjectNotFoundError(path)
         stat = full.stat()
-        mtime = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+        mtime = datetime.fromtimestamp(stat.st_mtime, tz=UTC).isoformat()
         return ObjectMeta(path=path.lstrip("/"), size=stat.st_size, last_modified_utc=mtime)
 
     def get_bytes(self, path: str) -> bytes:
@@ -72,7 +72,7 @@ class LocalStorage:
             rel = file_path.relative_to(self._root).as_posix()
             if rel.startswith(normalized):
                 stat = file_path.stat()
-                mtime = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+                mtime = datetime.fromtimestamp(stat.st_mtime, tz=UTC).isoformat()
                 results.append(ObjectMeta(path=rel, size=stat.st_size, last_modified_utc=mtime))
         results.sort(key=lambda item: item.path)
         return results

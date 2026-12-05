@@ -12,19 +12,24 @@ from purgeproof.core import lint_table, remediation
 from purgeproof.findings import AuditReport, TableFormat, Verdict
 from purgeproof.receipt import SignedReceipt
 from purgeproof.receipt.ed25519 import generate_keypair_hex, verify_receipt
-from purgeproof.storage.local import LocalStorage
+from purgeproof.storage import open_readonly_storage
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="purgeproof",
-        description="Read-only Spark-free Iceberg & Delta Lake GDPR Art. 17 zero-residual verifier.",
+        description=(
+            "Read-only Spark-free Iceberg & Delta Lake GDPR Art. 17 zero-residual verifier."
+        ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_lint = sub.add_parser("lint", help="Run read-only table posture linting (Phase 0 OSS wedge)")
-    p_lint.add_argument("path", type=Path, help="Local directory path to an Iceberg or Delta table")
+    p_lint.add_argument(
+        "path",
+        help="Local directory path or cloud table URI (s3://, gs://, abfss://)",
+    )
     p_lint.add_argument(
         "--format",
         choices=["auto", "iceberg", "delta"],
@@ -37,8 +42,36 @@ def build_parser() -> argparse.ArgumentParser:
         default="markdown",
         help="Report output format",
     )
+    p_lint.add_argument(
+        "--pii-columns",
+        default="",
+        help="Comma-separated PII column names to enforce metrics/stats exclusion on",
+    )
+    p_lint.add_argument(
+        "--check-storage",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Audit bucket/container shadow-retention posture (default: enabled)",
+    )
+    p_lint.add_argument(
+        "--region",
+        default="eu-central-1",
+        help="S3 region name (default: eu-central-1)",
+    )
+    p_lint.add_argument(
+        "--endpoint-url",
+        default=None,
+        help="Custom S3-compatible endpoint URL (Hetzner, STACKIT, OVH, Ceph, MinIO)",
+    )
+    p_lint.add_argument(
+        "--table-s3",
+        action="store_true",
+        help="Flag AWS S3 Tables managed storage (reports opaque version boundary honestly)",
+    )
 
-    p_verify = sub.add_parser("verify", help="Verify zero residual bytes for a subject list (Phase 1)")
+    p_verify = sub.add_parser(
+        "verify", help="Verify zero residual bytes for a subject list (Phase 1)"
+    )
     p_verify.add_argument("table_uri", help="Table path or cloud URI")
     p_verify.add_argument("--subjects", type=Path, required=True, help="Local subject list file")
 
@@ -61,9 +94,21 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "lint":
-            storage = LocalStorage(args.path)
+            storage, canonical_uri = open_readonly_storage(
+                str(args.path),
+                region=args.region,
+                endpoint_url=args.endpoint_url,
+                table_s3=bool(args.table_s3),
+            )
             explicit = None if args.format == "auto" else TableFormat(args.format)
-            report = lint_table(storage, f"file://{args.path}", explicit_format=explicit)
+            pii_cols = [c.strip() for c in str(args.pii_columns).split(",") if c.strip()] or None
+            report = lint_table(
+                storage,
+                canonical_uri,
+                explicit_format=explicit,
+                check_storage=bool(args.check_storage),
+                pii_columns=pii_cols,
+            )
             if args.output == "json":
                 print(json.dumps(report.to_dict(), indent=2))
             else:
@@ -101,7 +146,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"findings={signed.payload.finding_count})"
                 )
                 return 0
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

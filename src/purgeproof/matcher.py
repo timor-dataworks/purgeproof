@@ -3,7 +3,72 @@
 from __future__ import annotations
 
 import hashlib
+import struct
 from collections.abc import Iterable
+
+DEFAULT_PII_COLUMN_TOKENS: frozenset[str] = frozenset(
+    {
+        "email",
+        "e_mail",
+        "mail",
+        "iban",
+        "phone",
+        "phone_number",
+        "mobile",
+        "ssn",
+        "tax_id",
+        "national_id",
+        "passport",
+        "customer_id",
+        "user_id",
+        "subject_id",
+        "full_name",
+        "first_name",
+        "last_name",
+        "surname",
+        "address",
+        "street",
+        "ip_address",
+    }
+)
+
+
+def is_pii_column_name(
+    column_name: str,
+    explicit_pii_columns: Iterable[str] | None = None,
+) -> bool:
+    """Return True if `column_name` matches explicit PII columns or default PII heuristics."""
+    lowered = column_name.strip().lower()
+    if not lowered:
+        return False
+    if explicit_pii_columns is not None:
+        explicit = {c.strip().lower() for c in explicit_pii_columns if c.strip()}
+        if explicit:
+            return lowered in explicit
+    if lowered in DEFAULT_PII_COLUMN_TOKENS:
+        return True
+    return any(
+        token in lowered
+        for token in ("email", "iban", "phone", "ssn", "passport", "national_id", "tax_id")
+    )
+
+
+def decode_iceberg_int_or_long_bound(raw: bytes) -> int | None:
+    """Decode Iceberg int/date (4-byte LE) or long/timestamp (8-byte LE) by actual byte length."""
+    if len(raw) == 4:
+        return int(struct.unpack("<i", raw)[0])
+    if len(raw) == 8:
+        return int(struct.unpack("<q", raw)[0])
+    return None
+
+
+def decode_iceberg_float_or_double_bound(raw: bytes) -> float | None:
+    """Decode Iceberg float (4-byte LE) or double (8-byte LE) by actual byte length."""
+    if len(raw) == 4:
+        return float(struct.unpack("<f", raw)[0])
+    if len(raw) == 8:
+        return float(struct.unpack("<d", raw)[0])
+    return None
 
 
 def subject_sha256_hex(raw_subject: str) -> str:
@@ -60,9 +125,7 @@ def string_may_exist_in_iceberg_bounds(
     target_bytes = target.encode("utf-8")
     if lower_bound is not None and target_bytes < lower_bound.encode("utf-8"):
         return False
-    if upper_bound is not None and target_bytes > upper_bound.encode("utf-8"):
-        return False
-    return True
+    return not (upper_bound is not None and target_bytes > upper_bound.encode("utf-8"))
 
 
 def bound_leaks_truncated_subject(

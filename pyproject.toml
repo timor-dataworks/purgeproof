@@ -48,6 +48,20 @@ python_version = "3.11"
 strict = true
 mypy_path = "src"
 
+[[tool.mypy.overrides]]
+module = [
+    "pyarrow",
+    "pyarrow.*",
+    "fastavro",
+    "fastavro.*",
+    "duckdb",
+    "boto3",
+    "botocore.*",
+    "azure.*",
+    "google.cloud.*",
+]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]

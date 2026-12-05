@@ -49,8 +49,12 @@ class TestLintFixtures(unittest.TestCase):
             dlog.mkdir()
             lines = [
                 json.dumps({"metaData": {"id": "t1", "configuration": {}}}),
-                json.dumps({"domainMetadata": {"domain": "delta.clustering", "configuration": "{}"}}),
-                json.dumps({"add": {"path": "part-000.parquet", "deletionVector": {"storageType": "u"}}}),
+                json.dumps(
+                    {"domainMetadata": {"domain": "delta.clustering", "configuration": "{}"}}
+                ),
+                json.dumps(
+                    {"add": {"path": "part-000.parquet", "deletionVector": {"storageType": "u"}}}
+                ),
                 json.dumps(
                     {
                         "commitInfo": {
@@ -79,7 +83,11 @@ class TestLintFixtures(unittest.TestCase):
 
     def test_cloud_retention_rules_and_canonical_receipt_digest(self) -> None:
         s3_findings = evaluate_retention_posture(
-            {"kind": "S3_VERSIONING", "versioning_enabled": True, "has_noncurrent_expiration_rule": False}
+            {
+                "kind": "S3_VERSIONING",
+                "versioning_enabled": True,
+                "has_noncurrent_expiration_rule": False,
+            }
         )
         self.assertEqual(s3_findings[0].code, FindingCode.S3_VERSIONING_WITHOUT_EXPIRATION)
 
