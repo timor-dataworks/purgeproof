@@ -99,9 +99,10 @@ class AuditReport:
     retention_posture: dict[str, Any]
     verdict: Verdict
     findings: tuple[Finding, ...]
+    scan_summary: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "tool_version": self.tool_version,
             "table_uri": self.table_uri,
             "table_format": self.table_format.value,
@@ -110,6 +111,9 @@ class AuditReport:
             "verdict": self.verdict.value,
             "findings": [f.to_dict() for f in self.findings],
         }
+        if self.scan_summary is not None:
+            payload["scan_summary"] = self.scan_summary
+        return payload
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> AuditReport:
@@ -125,6 +129,7 @@ class AuditReport:
             )
             for item in data.get("findings", [])
         )
+        raw_summary = data.get("scan_summary")
         return cls(
             tool_version=str(data["tool_version"]),
             table_uri=str(data["table_uri"]),
@@ -133,6 +138,7 @@ class AuditReport:
             retention_posture=dict(data.get("retention_posture", {})),
             verdict=Verdict(data["verdict"]),
             findings=findings,
+            scan_summary=dict(raw_summary) if isinstance(raw_summary, dict) else None,
         )
 
 

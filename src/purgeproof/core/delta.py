@@ -396,3 +396,99 @@ def lint_delta_log(
         )
 
     return findings
+
+
+def discover_delta_data_files(
+    storage: ReadOnlyStorage,
+) -> tuple[list[Any], set[str]]:
+    """Discover candidate Delta Parquet data files (active + un-vacuumed/orphan) with stats.
+
+    Returns `(candidates: list[CandidateDataFile], active_paths: set[str])`.
+    """
+    from purgeproof.core.parquet_scan import CandidateDataFile
+
+    all_objects = storage.list_prefix("")
+    parquet_objects = {
+        e.path: e
+        for e in all_objects
+        if e.path.endswith(".parquet") and not e.path.startswith("_delta_log/")
+    }
+    known_parquet_paths = set(parquet_objects)
+
+    active_paths: set[str] = set()
+    active_bounds: dict[str, tuple[dict[str, str], dict[str, str]]] = {}
+
+    def _record_add(add_obj: dict[str, Any]) -> None:
+        raw_path = str(add_obj.get("path", "")).strip().lstrip("/")
+        if not raw_path:
+            return
+        if raw_path in known_parquet_paths:
+            active_paths.add(raw_path)
+            stats_raw = add_obj.get("stats")
+            if isinstance(stats_raw, str):
+                try:
+                    stats_obj = json.loads(stats_raw)
+                except json.JSONDecodeError:
+                    stats_obj = None
+            elif isinstance(stats_raw, dict):
+                stats_obj = stats_raw
+            else:
+                stats_obj = None
+            if isinstance(stats_obj, dict):
+                mins = stats_obj.get("minValues")
+                maxs = stats_obj.get("maxValues")
+                lb_map = (
+                    {str(k): str(v) for k, v in mins.items() if v is not None}
+                    if isinstance(mins, dict)
+                    else {}
+                )
+                ub_map = (
+                    {str(k): str(v) for k, v in maxs.items() if v is not None}
+                    if isinstance(maxs, dict)
+                    else {}
+                )
+                active_bounds[raw_path] = (lb_map, ub_map)
+
+    json_commits = sorted(
+        (
+            e
+            for e in all_objects
+            if e.path.startswith("_delta_log/")
+            and e.path.endswith(".json")
+            and not e.path.endswith(".crc")
+        ),
+        key=lambda e: e.path,
+    )
+    for commit in json_commits:
+        raw_text = storage.get_bytes(commit.path).decode("utf-8", errors="replace")
+        for line in raw_text.splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            try:
+                action = json.loads(stripped)
+            except json.JSONDecodeError:
+                continue
+            add = action.get("add")
+            if isinstance(add, dict):
+                _record_add(add)
+            rem = action.get("remove")
+            if isinstance(rem, dict):
+                rem_path = str(rem.get("path", "")).strip().lstrip("/")
+                active_paths.discard(rem_path)
+                active_bounds.pop(rem_path, None)
+
+    candidates: list[CandidateDataFile] = []
+    for path in sorted(known_parquet_paths):
+        meta = parquet_objects[path]
+        bounds = active_bounds.get(path)
+        candidates.append(
+            CandidateDataFile(
+                path=path,
+                size_bytes=meta.size,
+                lower_bounds=bounds[0] if bounds and bounds[0] else None,
+                upper_bounds=bounds[1] if bounds and bounds[1] else None,
+                last_modified_utc=meta.last_modified_utc,
+            )
+        )
+    return candidates, active_paths

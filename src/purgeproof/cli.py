@@ -8,11 +8,54 @@ import sys
 from pathlib import Path
 
 from purgeproof import __version__
-from purgeproof.core import lint_table, remediation
+from purgeproof.core import lint_table, remediation, verify_table
+from purgeproof.core.parquet_scan import ParquetScanConfig
 from purgeproof.findings import AuditReport, TableFormat, Verdict
+from purgeproof.matcher import load_subjects_file
 from purgeproof.receipt import SignedReceipt
 from purgeproof.receipt.ed25519 import generate_keypair_hex, verify_receipt
 from purgeproof.storage import open_readonly_storage
+
+
+def _add_common_table_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--format",
+        choices=["auto", "iceberg", "delta"],
+        default="auto",
+        help="Explicit table format or auto-detect",
+    )
+    parser.add_argument(
+        "--output",
+        choices=["markdown", "json"],
+        default="markdown",
+        help="Report output format",
+    )
+    parser.add_argument(
+        "--pii-columns",
+        default="",
+        help="Comma-separated PII column names to target",
+    )
+    parser.add_argument(
+        "--check-storage",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Audit bucket/container shadow-retention posture (default: enabled)",
+    )
+    parser.add_argument(
+        "--region",
+        default="eu-central-1",
+        help="S3 region name (default: eu-central-1)",
+    )
+    parser.add_argument(
+        "--endpoint-url",
+        default=None,
+        help="Custom S3-compatible endpoint URL (Hetzner, STACKIT, OVH, Ceph, MinIO)",
+    )
+    parser.add_argument(
+        "--table-s3",
+        action="store_true",
+        help="Flag AWS S3 Tables managed storage (reports opaque version boundary honestly)",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -30,50 +73,55 @@ def build_parser() -> argparse.ArgumentParser:
         "path",
         help="Local directory path or cloud table URI (s3://, gs://, abfss://)",
     )
-    p_lint.add_argument(
-        "--format",
-        choices=["auto", "iceberg", "delta"],
-        default="auto",
-        help="Explicit table format or auto-detect",
-    )
-    p_lint.add_argument(
-        "--output",
-        choices=["markdown", "json"],
-        default="markdown",
-        help="Report output format",
-    )
-    p_lint.add_argument(
-        "--pii-columns",
-        default="",
-        help="Comma-separated PII column names to enforce metrics/stats exclusion on",
-    )
-    p_lint.add_argument(
-        "--check-storage",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Audit bucket/container shadow-retention posture (default: enabled)",
-    )
-    p_lint.add_argument(
-        "--region",
-        default="eu-central-1",
-        help="S3 region name (default: eu-central-1)",
-    )
-    p_lint.add_argument(
-        "--endpoint-url",
-        default=None,
-        help="Custom S3-compatible endpoint URL (Hetzner, STACKIT, OVH, Ceph, MinIO)",
-    )
-    p_lint.add_argument(
-        "--table-s3",
-        action="store_true",
-        help="Flag AWS S3 Tables managed storage (reports opaque version boundary honestly)",
-    )
+    _add_common_table_args(p_lint)
 
     p_verify = sub.add_parser(
-        "verify", help="Verify zero residual bytes for a subject list (Phase 1)"
+        "verify",
+        help="Verify zero residual bytes across metadata & Parquet files for a subject list",
     )
-    p_verify.add_argument("table_uri", help="Table path or cloud URI")
-    p_verify.add_argument("--subjects", type=Path, required=True, help="Local subject list file")
+    p_verify.add_argument(
+        "table_uri",
+        help="Local directory path or cloud table URI (s3://, gs://, abfss://)",
+    )
+    p_verify.add_argument(
+        "--subjects",
+        type=Path,
+        required=True,
+        help="Local newline or CSV subject list file (stays strictly in-VPC)",
+    )
+    p_verify.add_argument(
+        "--subject-column",
+        default=None,
+        help="CSV column name containing subject identifiers",
+    )
+    p_verify.add_argument(
+        "--prehashed",
+        action="store_true",
+        help="Treat subject entries as 64-hex-char SHA-256 digests",
+    )
+    p_verify.add_argument(
+        "--max-concurrency",
+        type=int,
+        default=32,
+        help="Maximum bounded worker threads for byte-range Parquet scanning (default: 32)",
+    )
+    p_verify.add_argument(
+        "--dictionary-page-first",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Use Tier 3 Dictionary-Page-First pruning (default: enabled)",
+    )
+    p_verify.add_argument(
+        "--modified-after",
+        default=None,
+        help="Tier 1 ISO-8601 UTC lower bound on file last_modified_utc",
+    )
+    p_verify.add_argument(
+        "--modified-before",
+        default=None,
+        help="Tier 1 ISO-8601 UTC upper bound on file last_modified_utc",
+    )
+    _add_common_table_args(p_verify)
 
     p_plan = sub.add_parser("plan", help="Render a surgical remediation plan from a JSON report")
     p_plan.add_argument("report", type=Path, help="Path to JSON AuditReport")
@@ -116,13 +164,39 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if report.verdict is Verdict.CLEAN_ZERO_RESIDUAL else 2
 
         if args.command == "verify":
-            print(
-                f"error: `purgeproof verify` for '{args.table_uri}' "
-                f"(subjects: {args.subjects}) is scheduled for Phase 1 "
-                "(see docs/EXECUTION_PLAN.md)",
-                file=sys.stderr,
+            subjects = load_subjects_file(
+                args.subjects,
+                column=args.subject_column,
+                prehashed=bool(args.prehashed),
             )
-            return 1
+            storage, canonical_uri = open_readonly_storage(
+                str(args.table_uri),
+                region=args.region,
+                endpoint_url=args.endpoint_url,
+                table_s3=bool(args.table_s3),
+            )
+            explicit = None if args.format == "auto" else TableFormat(args.format)
+            pii_cols = [c.strip() for c in str(args.pii_columns).split(",") if c.strip()] or None
+            scan_cfg = ParquetScanConfig(
+                max_concurrency=max(1, int(args.max_concurrency)),
+                dictionary_page_first=bool(args.dictionary_page_first),
+            )
+            report = verify_table(
+                storage,
+                canonical_uri,
+                subjects,
+                explicit_format=explicit,
+                check_storage=bool(args.check_storage),
+                pii_columns=pii_cols,
+                scan_config=scan_cfg,
+                modified_after_utc=args.modified_after,
+                modified_before_utc=args.modified_before,
+            )
+            if args.output == "json":
+                print(json.dumps(report.to_dict(), indent=2))
+            else:
+                print(remediation.render_remediation_markdown(report), end="")
+            return 0 if report.verdict is Verdict.CLEAN_ZERO_RESIDUAL else 2
 
         if args.command == "plan":
             raw = json.loads(args.report.read_text(encoding="utf-8"))

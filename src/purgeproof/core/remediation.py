@@ -106,8 +106,22 @@ def render_remediation_markdown(report: AuditReport) -> str:
         f"- **Format:** `{report.table_format.value}`",
         f"- **Verdict:** `{report.verdict.value}`",
         f"- **Findings:** `{len(report.findings)}`",
-        "",
     ]
+    if report.scan_summary is not None:
+        s = report.scan_summary
+        lines.append(
+            f"- **Subjects Audited:** `{s.get('subject_count', 0)}` "
+            f"(set SHA-256: `{str(s.get('subject_set_sha256', ''))[:16]}...`)"
+        )
+        lines.append(
+            f"- **4-Tier Parquet Scan:** `{s.get('files_total', 0)}` files "
+            f"(Tier 1 pruned: `{s.get('files_pruned_tier1', 0)}`, "
+            f"Bloom pruned RGs: `{s.get('row_groups_pruned_bloom', 0)}`, "
+            f"Dict pruned RGs: `{s.get('row_groups_pruned_dictionary', 0)}`, "
+            f"Data-page RGs: `{s.get('row_groups_scanned_data_pages', 0)}`, "
+            f"Bytes read: `{s.get('bytes_read', 0)}`)"
+        )
+    lines.append("")
     if not report.findings:
         lines.append("No remediation actions required (zero findings).")
         return "\n".join(lines) + "\n"

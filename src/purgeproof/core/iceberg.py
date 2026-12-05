@@ -650,3 +650,86 @@ def lint_iceberg_metadata(
         )
 
     return findings
+
+
+def discover_iceberg_data_files(
+    storage: ReadOnlyStorage,
+) -> tuple[list[Any], set[str]]:
+    """Discover candidate Iceberg Parquet data files (referenced + orphan) with manifest bounds.
+
+    Returns `(candidates: list[CandidateDataFile], active_paths: set[str])`.
+    """
+    from purgeproof.core.parquet_scan import CandidateDataFile
+
+    all_objects = storage.list_prefix("")
+    parquet_objects = {
+        e.path: e
+        for e in all_objects
+        if e.path.endswith(".parquet") and not e.path.startswith("metadata/")
+    }
+    known_parquet_paths = set(parquet_objects)
+
+    meta_entries = [e for e in all_objects if e.path.startswith("metadata/")]
+    meta_files = sorted(
+        (e for e in meta_entries if e.path.endswith(".metadata.json")),
+        key=lambda e: e.path,
+    )
+    schema_fields: dict[int, _SchemaField] = {}
+    if meta_files:
+        try:
+            doc: dict[str, Any] = json.loads(storage.get_bytes(meta_files[-1].path).decode("utf-8"))
+            schema_fields = _extract_schema_fields(doc)
+        except Exception:
+            schema_fields = {}
+
+    active_bounds: dict[str, tuple[dict[str, str], dict[str, str]]] = {}
+    active_paths: set[str] = set()
+
+    for entry in meta_entries:
+        basename = entry.path.rsplit("/", maxsplit=1)[-1]
+        if not entry.path.endswith(".avro") or basename.startswith("snap-"):
+            continue
+        try:
+            records = _read_avro_records(storage.get_bytes(entry.path), entry.path)
+        except Exception:
+            continue
+        for rec in records:
+            if rec.get("status", 1) not in (0, 1):
+                continue
+            df = rec.get("data_file")
+            if not isinstance(df, dict) or int(df.get("content", 0)) != 0:
+                continue
+            raw_fp = str(df.get("file_path", "")).strip()
+            if not raw_fp or not raw_fp.lower().endswith(".parquet"):
+                continue
+            resolved = _resolve_metadata_path(raw_fp, known_parquet_paths)
+            if resolved is None:
+                continue
+            active_paths.add(resolved)
+            lb_raw = _parse_bounds_map(df.get("lower_bounds"))
+            ub_raw = _parse_bounds_map(df.get("upper_bounds"))
+            lb_map: dict[str, str] = {}
+            ub_map: dict[str, str] = {}
+            for fid, field in schema_fields.items():
+                if field.field_type.lower() != "string":
+                    continue
+                if fid in lb_raw:
+                    lb_map[field.name] = lb_raw[fid].decode("utf-8", errors="ignore")
+                if fid in ub_raw:
+                    ub_map[field.name] = ub_raw[fid].decode("utf-8", errors="ignore")
+            active_bounds[resolved] = (lb_map, ub_map)
+
+    candidates: list[CandidateDataFile] = []
+    for path in sorted(known_parquet_paths):
+        meta = parquet_objects[path]
+        bounds = active_bounds.get(path)
+        candidates.append(
+            CandidateDataFile(
+                path=path,
+                size_bytes=meta.size,
+                lower_bounds=bounds[0] if bounds and bounds[0] else None,
+                upper_bounds=bounds[1] if bounds and bounds[1] else None,
+                last_modified_utc=meta.last_modified_utc,
+            )
+        )
+    return candidates, active_paths
