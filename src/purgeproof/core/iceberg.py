@@ -54,7 +54,7 @@ def _select_active_schema(doc: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
-def _collect_schema_fields(fieldyess: Any, out: dict[int, _SchemaField]) -> None:
+def _collect_schema_fields(fields: Any, out: dict[int, _SchemaField]) -> None:
     if not isinstance(fields, list):
         return
     for item in fields:
@@ -813,3 +813,32 @@ def discover_iceberg_data_files(
         for path in sorted(parquet_objects)
     ]
     return candidates, active_paths
+
+
+def _normalize_data_path(raw_path: str) -> str:
+    cleaned = raw_path.strip()
+    idx = cleaned.find("data/")
+    if idx != -1:
+        return cleaned[idx:]
+    return cleaned.lstrip("/")
+
+
+def discover_iceberg_removed_files(storage: ReadOnlyStorage) -> list[str]:
+    """Extract DELETED (status=2) Parquet data file paths from Iceberg Avro manifests."""
+    removed: set[str] = set()
+    for entry in storage.list_prefix("metadata/"):
+        basename = entry.path.rsplit("/", maxsplit=1)[-1]
+        if not entry.path.endswith(".avro") or basename.startswith("snap-"):
+            continue
+        try:
+            records = _read_avro_records(storage.get_bytes(entry.path), entry.path)
+        except Exception:
+            continue
+        for rec in records:
+            df = rec.get("data_file")
+            if rec.get("status") != 2 or not isinstance(df, dict):
+                continue
+            raw_fp = str(df.get("file_path", "")).strip()
+            if raw_fp.lower().endswith(".parquet"):
+                removed.add(_normalize_data_path(raw_fp))
+    return sorted(removed)

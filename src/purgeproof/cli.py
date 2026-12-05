@@ -15,7 +15,7 @@ from purgeproof.findings import AuditReport, TableFormat, Verdict
 from purgeproof.matcher import load_subjects_file
 from purgeproof.receipt import SignedReceipt
 from purgeproof.receipt.ed25519 import generate_keypair_hex, verify_receipt
-from purgeproof.storage import open_readonly_storage
+from purgeproof.storage import ReadOnlyStorage, open_readonly_storage
 
 
 def _add_common_table_args(parser: argparse.ArgumentParser) -> None:
@@ -78,7 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_verify = sub.add_parser(
         "verify",
-        help="Verify zero residual bytes across metadata & Parquet files for a subject list",
+        help="Verify zero residual bytes across metadata, Parquet & cloud shadow retention",
     )
     p_verify.add_argument(
         "table_uri",
@@ -122,10 +122,26 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Tier 1 ISO-8601 UTC upper bound on file last_modified_utc",
     )
+    p_verify.add_argument(
+        "--s3-inventory",
+        default=None,
+        help="Optional local path or s3:// URI containing S3 Inventory Parquet files",
+    )
     _add_common_table_args(p_verify)
 
     p_plan = sub.add_parser("plan", help="Render a surgical remediation plan from a JSON report")
     p_plan.add_argument("report", type=Path, help="Path to JSON AuditReport")
+    p_plan.add_argument(
+        "--format",
+        choices=["markdown", "sql", "shell", "json"],
+        default="markdown",
+        help="Remediation plan output format (default: markdown)",
+    )
+    p_plan.add_argument(
+        "--table-name",
+        default="<table>",
+        help="Logical SQL table identifier for generated ALTER/CALL/VACUUM statements",
+    )
 
     p_receipt = sub.add_parser("receipt", help="Offline Ed25519 receipt utilities")
     receipt_sub = p_receipt.add_subparsers(dest="receipt_action", required=True)
@@ -180,6 +196,13 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         endpoint_url=args.endpoint_url,
         table_s3=bool(args.table_s3),
     )
+    inv_storage: ReadOnlyStorage | None = None
+    if args.s3_inventory:
+        inv_storage, _ = open_readonly_storage(
+            str(args.s3_inventory),
+            region=args.region,
+            endpoint_url=args.endpoint_url,
+        )
     explicit = None if args.format == "auto" else TableFormat(args.format)
     scan_cfg = ParquetScanConfig(
         max_concurrency=max(1, int(args.max_concurrency)),
@@ -195,6 +218,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         scan_config=scan_cfg,
         modified_after_utc=args.modified_after,
         modified_before_utc=args.modified_before,
+        inventory_storage=inv_storage,
     )
     return _emit_report(report, str(args.output))
 
@@ -202,7 +226,20 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 def _cmd_plan(args: argparse.Namespace) -> int:
     raw = json.loads(args.report.read_text(encoding="utf-8"))
     parsed = AuditReport.from_dict(raw)
-    print(remediation.render_remediation_markdown(parsed), end="")
+    table_name = str(args.table_name)
+    fmt = str(args.format)
+
+    if fmt == "markdown":
+        print(remediation.render_remediation_markdown(parsed, table_name=table_name), end="")
+        return 0
+
+    plan = remediation.build_surgical_plan(parsed, table_name=table_name)
+    renderers: dict[str, Callable[[remediation.SurgicalRemediationPlan], str]] = {
+        "sql": remediation.render_plan_sql,
+        "shell": remediation.render_plan_shell,
+        "json": remediation.render_plan_json,
+    }
+    print(renderers[fmt](plan), end="")
     return 0
 
 

@@ -205,14 +205,33 @@ class TestMotoS3Integration(unittest.TestCase):
             self.assertTrue(posture["has_noncurrent_expiration_rule"])
             self.assertEqual(posture["noncurrent_expiration_days"], 1)
 
-            report = verify_table(
+            # Before purging the readable noncurrent VersionId, Phase 2 flags it CRITICAL!
+            pre_purge = verify_table(
                 storage,
                 f"s3://{bucket}/{prefix}",
                 SubjectLookup.from_raw_subjects([fx.SYNTHETIC_EMAIL]),
                 pii_columns=["email"],
             )
-            self.assertEqual(report.verdict, Verdict.CLEAN_ZERO_RESIDUAL)
-            self.assertEqual(len(report.findings), 0)
+            self.assertEqual(pre_purge.verdict, Verdict.RESIDUAL_DETECTED)
+            self.assertEqual(
+                [f.code for f in pre_purge.findings],
+                [FindingCode.S3_NONCURRENT_PARQUET_VERSION],
+            )
+            noncurrent_vid = next(
+                v.version_id for v in versions if not v.is_delete_marker and not v.is_latest
+            )
+            self.assertIn(noncurrent_vid, pre_purge.findings[0].remediation_hint)
+
+            # Surgically purge that exact noncurrent VersionId -> table now verifies CLEAN!
+            s3.delete_object(Bucket=bucket, Key=removed_key, VersionId=noncurrent_vid)
+            post_purge = verify_table(
+                storage,
+                f"s3://{bucket}/{prefix}",
+                SubjectLookup.from_raw_subjects([fx.SYNTHETIC_EMAIL]),
+                pii_columns=["email"],
+            )
+            self.assertEqual(post_purge.verdict, Verdict.CLEAN_ZERO_RESIDUAL)
+            self.assertEqual(len(post_purge.findings), 0)
 
     def test_delta_v2_sidecar_and_orphan_detection_on_moto_s3(self) -> None:
         import boto3

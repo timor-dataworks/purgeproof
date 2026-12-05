@@ -543,3 +543,25 @@ def discover_delta_data_files(
         for path in sorted(parquet_objects)
     ]
     return candidates, active_paths
+
+
+def discover_delta_removed_files(storage: ReadOnlyStorage) -> list[str]:
+    """Extract `remove` Parquet file paths from `_delta_log/*.json` commits."""
+    removed: set[str] = set()
+    json_commits = sorted(
+        (
+            e
+            for e in storage.list_prefix("_delta_log/")
+            if e.path.endswith(".json") and not e.path.endswith(".crc")
+        ),
+        key=lambda e: e.path,
+    )
+    for commit in json_commits:
+        for action in _iter_jsonl_actions(storage, commit.path):
+            rem = action.get("remove")
+            if not isinstance(rem, dict):
+                continue
+            rem_path = str(rem.get("path", "")).strip().lstrip("/")
+            if rem_path.lower().endswith(".parquet"):
+                removed.add(rem_path)
+    return sorted(removed)
