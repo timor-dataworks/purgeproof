@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from purgeproof import __version__
@@ -136,95 +137,111 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _parse_pii_columns(raw: str) -> list[str] | None:
+    cols = [c.strip() for c in raw.split(",") if c.strip()]
+    return cols or None
+
+
+def _emit_report(report: AuditReport, output_format: str) -> int:
+    if output_format == "json":
+        print(json.dumps(report.to_dict(), indent=2))
+    else:
+        print(remediation.render_remediation_markdown(report), end="")
+    return 0 if report.verdict is Verdict.CLEAN_ZERO_RESIDUAL else 2
+
+
+def _cmd_lint(args: argparse.Namespace) -> int:
+    storage, canonical_uri = open_readonly_storage(
+        str(args.path),
+        region=args.region,
+        endpoint_url=args.endpoint_url,
+        table_s3=bool(args.table_s3),
+    )
+    explicit = None if args.format == "auto" else TableFormat(args.format)
+    report = lint_table(
+        storage,
+        canonical_uri,
+        explicit_format=explicit,
+        check_storage=bool(args.check_storage),
+        pii_columns=_parse_pii_columns(str(args.pii_columns)),
+    )
+    return _emit_report(report, str(args.output))
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    subjects = load_subjects_file(
+        args.subjects,
+        column=args.subject_column,
+        prehashed=bool(args.prehashed),
+    )
+    storage, canonical_uri = open_readonly_storage(
+        str(args.table_uri),
+        region=args.region,
+        endpoint_url=args.endpoint_url,
+        table_s3=bool(args.table_s3),
+    )
+    explicit = None if args.format == "auto" else TableFormat(args.format)
+    scan_cfg = ParquetScanConfig(
+        max_concurrency=max(1, int(args.max_concurrency)),
+        dictionary_page_first=bool(args.dictionary_page_first),
+    )
+    report = verify_table(
+        storage,
+        canonical_uri,
+        subjects,
+        explicit_format=explicit,
+        check_storage=bool(args.check_storage),
+        pii_columns=_parse_pii_columns(str(args.pii_columns)),
+        scan_config=scan_cfg,
+        modified_after_utc=args.modified_after,
+        modified_before_utc=args.modified_before,
+    )
+    return _emit_report(report, str(args.output))
+
+
+def _cmd_plan(args: argparse.Namespace) -> int:
+    raw = json.loads(args.report.read_text(encoding="utf-8"))
+    parsed = AuditReport.from_dict(raw)
+    print(remediation.render_remediation_markdown(parsed), end="")
+    return 0
+
+
+def _cmd_receipt(args: argparse.Namespace) -> int:
+    if args.receipt_action == "keygen":
+        priv_hex, pub_hex = generate_keypair_hex()
+        print(f"PRIVATE_KEY_HEX={priv_hex}")
+        print(f"PUBLIC_KEY_HEX={pub_hex}")
+        return 0
+    raw = json.loads(args.receipt.read_text(encoding="utf-8"))
+    signed = SignedReceipt.from_dict(raw)
+    verify_receipt(signed, args.pubkey)
+    print(
+        f"VALID Ed25519 receipt (key_id={signed.key_id}, "
+        f"verdict={signed.payload.verdict.value}, "
+        f"findings={signed.payload.finding_count})"
+    )
+    return 0
+
+
+_COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
+    "lint": _cmd_lint,
+    "verify": _cmd_verify,
+    "plan": _cmd_plan,
+    "receipt": _cmd_receipt,
+}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-
+    handler = _COMMANDS.get(str(args.command))
+    if handler is None:
+        return 1
     try:
-        if args.command == "lint":
-            storage, canonical_uri = open_readonly_storage(
-                str(args.path),
-                region=args.region,
-                endpoint_url=args.endpoint_url,
-                table_s3=bool(args.table_s3),
-            )
-            explicit = None if args.format == "auto" else TableFormat(args.format)
-            pii_cols = [c.strip() for c in str(args.pii_columns).split(",") if c.strip()] or None
-            report = lint_table(
-                storage,
-                canonical_uri,
-                explicit_format=explicit,
-                check_storage=bool(args.check_storage),
-                pii_columns=pii_cols,
-            )
-            if args.output == "json":
-                print(json.dumps(report.to_dict(), indent=2))
-            else:
-                print(remediation.render_remediation_markdown(report), end="")
-            return 0 if report.verdict is Verdict.CLEAN_ZERO_RESIDUAL else 2
-
-        if args.command == "verify":
-            subjects = load_subjects_file(
-                args.subjects,
-                column=args.subject_column,
-                prehashed=bool(args.prehashed),
-            )
-            storage, canonical_uri = open_readonly_storage(
-                str(args.table_uri),
-                region=args.region,
-                endpoint_url=args.endpoint_url,
-                table_s3=bool(args.table_s3),
-            )
-            explicit = None if args.format == "auto" else TableFormat(args.format)
-            pii_cols = [c.strip() for c in str(args.pii_columns).split(",") if c.strip()] or None
-            scan_cfg = ParquetScanConfig(
-                max_concurrency=max(1, int(args.max_concurrency)),
-                dictionary_page_first=bool(args.dictionary_page_first),
-            )
-            report = verify_table(
-                storage,
-                canonical_uri,
-                subjects,
-                explicit_format=explicit,
-                check_storage=bool(args.check_storage),
-                pii_columns=pii_cols,
-                scan_config=scan_cfg,
-                modified_after_utc=args.modified_after,
-                modified_before_utc=args.modified_before,
-            )
-            if args.output == "json":
-                print(json.dumps(report.to_dict(), indent=2))
-            else:
-                print(remediation.render_remediation_markdown(report), end="")
-            return 0 if report.verdict is Verdict.CLEAN_ZERO_RESIDUAL else 2
-
-        if args.command == "plan":
-            raw = json.loads(args.report.read_text(encoding="utf-8"))
-            parsed = AuditReport.from_dict(raw)
-            print(remediation.render_remediation_markdown(parsed), end="")
-            return 0
-
-        if args.command == "receipt":
-            if args.receipt_action == "keygen":
-                priv_hex, pub_hex = generate_keypair_hex()
-                print(f"PRIVATE_KEY_HEX={priv_hex}")
-                print(f"PUBLIC_KEY_HEX={pub_hex}")
-                return 0
-            if args.receipt_action == "verify":
-                raw = json.loads(args.receipt.read_text(encoding="utf-8"))
-                signed = SignedReceipt.from_dict(raw)
-                verify_receipt(signed, args.pubkey)
-                print(
-                    f"VALID Ed25519 receipt (key_id={signed.key_id}, "
-                    f"verdict={signed.payload.verdict.value}, "
-                    f"findings={signed.payload.finding_count})"
-                )
-                return 0
+        return handler(args)
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-
-    return 1
 
 
 if __name__ == "__main__":

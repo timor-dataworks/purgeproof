@@ -268,6 +268,44 @@ def _digest_of_sorted_hashes(digests: Iterable[str]) -> str:
     return hasher.hexdigest()
 
 
+def _read_csv_subjects(text: str, column: str | None) -> list[str]:
+    rows = [
+        row
+        for row in csv.reader(line for line in text.splitlines() if line.strip())
+        if row and not row[0].lstrip().startswith("#")
+    ]
+    if not rows:
+        raise ValueError("subjects CSV file is empty")
+
+    header = [cell.strip() for cell in rows[0]]
+    col_idx = 0
+    start_row = 0
+
+    if column is not None:
+        lowered_header = [h.lower() for h in header]
+        target = column.strip().lower()
+        if target not in lowered_header:
+            raise ValueError(f"subject column '{column}' not found in CSV header")
+        col_idx = lowered_header.index(target)
+        start_row = 1
+    elif header and header[0].lower() in _COMMON_SUBJECT_HEADERS:
+        start_row = 1
+
+    return [
+        row[col_idx].strip()
+        for row in rows[start_row:]
+        if col_idx < len(row) and row[col_idx].strip()
+    ]
+
+
+def _read_newline_subjects(text: str) -> list[str]:
+    return [
+        stripped
+        for line in text.splitlines()
+        if (stripped := line.strip()) and not stripped.startswith("#")
+    ]
+
+
 def load_subjects_file(
     path: Path,
     *,
@@ -279,41 +317,8 @@ def load_subjects_file(
         raise FileNotFoundError(f"subjects file not found: {path}")
 
     text = path.read_text(encoding="utf-8")
-    values: list[str] = []
-
-    if path.suffix.lower() == ".csv" or column is not None:
-        rows = [
-            row
-            for row in csv.reader(line for line in text.splitlines() if line.strip())
-            if row and not row[0].lstrip().startswith("#")
-        ]
-        if not rows:
-            raise ValueError(f"subjects file is empty: {path}")
-        header = [cell.strip() for cell in rows[0]]
-        col_idx = 0
-        start_row = 0
-        if column is not None:
-            lowered_header = [h.lower() for h in header]
-            target = column.strip().lower()
-            if target not in lowered_header:
-                raise ValueError(f"subject column '{column}' not found in CSV header")
-            col_idx = lowered_header.index(target)
-            start_row = 1
-        elif header and header[0].lower() in _COMMON_SUBJECT_HEADERS:
-            start_row = 1
-
-        for row in rows[start_row:]:
-            if col_idx < len(row):
-                cell = row[col_idx].strip()
-                if cell:
-                    values.append(cell)
-    else:
-        for line in text.splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            values.append(stripped)
-
+    use_csv = path.suffix.lower() == ".csv" or column is not None
+    values = _read_csv_subjects(text, column) if use_csv else _read_newline_subjects(text)
     if prehashed:
         return SubjectLookup.from_prehashed_digests(values)
     return SubjectLookup.from_raw_subjects(values)

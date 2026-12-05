@@ -53,11 +53,40 @@ def _is_not_found_error(exc: Exception) -> bool:
 
 def _is_no_lifecycle_error(exc: Exception) -> bool:
     resp = getattr(exc, "response", None)
-    if isinstance(resp, dict):
-        code = str(resp.get("Error", {}).get("Code", ""))
-        if code == "NoSuchLifecycleConfiguration":
-            return True
-    return False
+    if not isinstance(resp, dict):
+        return False
+    return str(resp.get("Error", {}).get("Code", "")) == "NoSuchLifecycleConfiguration"
+
+
+def _extract_noncurrent_days(rule: Any) -> int | None:
+    if not isinstance(rule, dict) or rule.get("Status") != "Enabled":
+        return None
+    nc = rule.get("NoncurrentVersionExpiration")
+    if not isinstance(nc, dict):
+        return None
+    if "NoncurrentDays" not in nc and "NewerNoncurrentVersions" not in nc:
+        return None
+    days = nc.get("NoncurrentDays")
+    return days if isinstance(days, int) else 0
+
+
+def _inspect_noncurrent_expiration(client: Any, bucket: str) -> tuple[bool, int | None]:
+    try:
+        lc_resp = client.get_bucket_lifecycle_configuration(Bucket=bucket)
+    except Exception as exc:
+        if _is_no_lifecycle_error(exc):
+            return False, None
+        raise StorageError(f"S3 get_bucket_lifecycle_configuration failed: {exc}") from exc
+
+    matched_days = [
+        days
+        for rule in lc_resp.get("Rules", [])
+        if (days := _extract_noncurrent_days(rule)) is not None
+    ]
+    if not matched_days:
+        return False, None
+    positive_days = [d for d in matched_days if d > 0]
+    return True, (min(positive_days) if positive_days else None)
 
 
 class S3ReadOnlyStorage:
@@ -245,35 +274,16 @@ class S3ReadOnlyStorage:
         client = self._get_client()
         ver_resp = client.get_bucket_versioning(Bucket=self._config.bucket)
         status = str(ver_resp.get("Status", "Disabled"))
-        versioning_enabled = status == "Enabled"
-
-        has_noncurrent_rule = False
-        min_noncurrent_days: int | None = None
-        try:
-            lc_resp = client.get_bucket_lifecycle_configuration(Bucket=self._config.bucket)
-            for rule in lc_resp.get("Rules", []):
-                if not isinstance(rule, dict) or rule.get("Status") != "Enabled":
-                    continue
-                nc = rule.get("NoncurrentVersionExpiration")
-                if isinstance(nc, dict) and (
-                    "NoncurrentDays" in nc or "NewerNoncurrentVersions" in nc
-                ):
-                    has_noncurrent_rule = True
-                    days = nc.get("NoncurrentDays")
-                    if isinstance(days, int) and (
-                        min_noncurrent_days is None or days < min_noncurrent_days
-                    ):
-                        min_noncurrent_days = days
-        except Exception as exc:
-            if not _is_no_lifecycle_error(exc):
-                raise StorageError(f"S3 get_bucket_lifecycle_configuration failed: {exc}") from exc
+        has_noncurrent_rule, min_noncurrent_days = _inspect_noncurrent_expiration(
+            client, self._config.bucket
+        )
 
         return {
             "kind": "S3_VERSIONING",
             "bucket": self._config.bucket,
             "endpoint_url": self._config.endpoint_url,
             "versioning_status": status,
-            "versioning_enabled": versioning_enabled,
+            "versioning_enabled": status == "Enabled",
             "has_noncurrent_expiration_rule": has_noncurrent_rule,
             "noncurrent_expiration_days": min_noncurrent_days,
         }
