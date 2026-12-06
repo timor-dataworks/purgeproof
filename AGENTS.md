@@ -2,7 +2,7 @@
 
 You are working on **`PurgeProof` (`PurgeProof Verify`)**, a strictly read-only, Spark-free Python In-VPC tool (using C++/C/Rust native backends via `pyarrow`, `fastavro`, `duckdb`, and `cryptography`) that verifies whether deleted customer records (GDPR Art. 17 / RTBF) are physically scrubbed across **Apache Iceberg** and **Delta Lake** storage layers, emits minimal surgical remediation plans, and signs offline Ed25519 zero-residual proof receipts.
 
-Read [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) and [docs/EXECUTION_PLAN.md](./docs/EXECUTION_PLAN.md) before making structural changes. Activate the relevant skill under `.agents/skills/` whenever touching format parsing, Parquet byte-range scanning, cloud shadow-retention APIs, synthetic fixtures, or cryptographic receipts.
+Read [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) and [docs/ROADMAP.md](./docs/ROADMAP.md) before making structural changes. Activate the relevant skill under `.agents/skills/` whenever touching format parsing, Parquet byte-range scanning, cloud shadow-retention APIs, synthetic fixtures, or cryptographic receipts.
 
 ---
 
@@ -47,7 +47,7 @@ Read [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) and [docs/EXECUTION_PLAN.md]
 | `tests/` | Offline `unittest` / `pytest` test suite with zero cloud credentials required. |
 | `fixtures/` | Deterministic synthetic Iceberg/Delta leak fixtures. |
 | `deploy/` | Air-gapped non-root Python Dockerfile + least-privilege read-only IAM policy templates. |
-| `docs/` | `EXECUTION_PLAN.md`, `ARCHITECTURE.md`, `FORENSIC_RESEARCH.md`, `THREAT_MODEL_AND_SAFETY.md`, `ADR/`. |
+| `docs/` | `ROADMAP.md`, `ARCHITECTURE.md`, `BENCHMARKS.md`, `FORENSIC_RESEARCH.md`, `THREAT_MODEL_AND_SAFETY.md`, `ADR/`. |
 
 ---
 

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://purgeproof.timor-dataworks.com/sitemap.xml

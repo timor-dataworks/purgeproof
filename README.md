@@ -133,7 +133,8 @@ uv run python fixtures/generate_fixtures.py
 ## Project Layout
 
 - `AGENTS.md` & `.agents/skills/` — Engineering invariants and 5 progressive-disclosure domain skills.
-- `docs/` — [Execution Plan](./docs/EXECUTION_PLAN.md), [Architecture](./docs/ARCHITECTURE.md), [Forensic Research](./docs/FORENSIC_RESEARCH.md), [Threat Model](./docs/THREAT_MODEL_AND_SAFETY.md), and ADRs.
+- `docs/` — [Roadmap](./docs/ROADMAP.md), [Architecture](./docs/ARCHITECTURE.md), [Benchmarks](./docs/BENCHMARKS.md), [Forensic Research](./docs/FORENSIC_RESEARCH.md), [Threat Model](./docs/THREAT_MODEL_AND_SAFETY.md), and ADRs.
+- `site/` — Static zero-cookie info, interactive demo & blog deployed to [purgeproof.timor-dataworks.com](https://purgeproof.timor-dataworks.com).
 - `src/purgeproof/core/` — Iceberg/Delta forensic parsers, 4-tier Parquet byte-range scanner, hybrid cloud shadow-retention sweeper, and surgical remediation planner.
 - `src/purgeproof/storage/` — Strictly read-only `ReadOnlyStorage` protocol + `local`, `s3`, `azure`, `gcs` adapters.
 - `src/purgeproof/receipt/` — Canonical JSON, SHA-256, offline Ed25519 receipt signer/verifier, auditor bundle builder, and offline license validator.

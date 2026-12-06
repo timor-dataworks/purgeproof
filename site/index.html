@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PurgeProof — Read-Only GDPR Art. 17 Lakehouse Verifier for Iceberg &amp; Delta</title>
+  <meta name="description" content="Strictly read-only, Spark-free Python engine proving erased GDPR Art. 17 records are physically scrubbed from Apache Iceberg &amp; Delta Lake Parquet files, manifests, deletion vectors, and cloud shadow retention.">
+  <link rel="canonical" href="https://purgeproof.timor-dataworks.com/">
+  <link rel="alternate" type="application/rss+xml" title="PurgeProof Engineering Blog" href="https://purgeproof.timor-dataworks.com/blog/rss.xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header>
+    <nav class="container">
+      <a class="brand" href="/">
+        <span class="brand-mark">PP</span>
+        <span>PurgeProof</span>
+      </a>
+      <div class="nav-links">
+        <a href="#blind-spots">6 Blind Spots</a>
+        <a href="#demo">Interactive Demo</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a href="/blog/">Blog</a>
+        <a href="https://github.com/timor-dataworks/purgeproof" target="_blank" rel="noopener">GitHub</a>
+        <a href="mailto:timor@timor-dataworks.com?subject=PurgeProof%20Architecture%20Review">Contact</a>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <div class="hero">
+      <div class="container">
+        <span class="pill">Apache 2.0 · Strictly Read-Only · Zero Raw PII · Zero Spark</span>
+        <h1>Prove GDPR Art. 17 Physical Erasure Across Iceberg &amp; Delta — Without Touching Production Data.</h1>
+        <p class="lead">
+          <code>SELECT COUNT(*) = 0</code> does not prove customer bytes left storage. PurgeProof runs 100% air-gapped inside your EU VPC to audit Parquet data pages, Avro manifests, <code>_delta_log/_sidecars</code>, Deletion Vectors, and cloud shadow-retention layers — emitting surgical remediation scripts and offline Ed25519 receipts.
+        </p>
+        <div class="actions">
+          <a class="btn btn-primary" href="https://github.com/timor-dataworks/purgeproof" target="_blank" rel="noopener">View on GitHub (Apache 2.0)</a>
+          <a class="btn btn-secondary" href="#demo">Try Interactive Output Demo</a>
+          <a class="btn btn-secondary" href="mailto:timor@timor-dataworks.com?subject=PurgeProof%20GDPR%20Art.%2017%20Diagnostic">Book Architecture Review</a>
+        </div>
+        <pre><code># Run strictly read-only, air-gapped (--read-only --network none) or via uv
+uv sync --extra dev --extra parquet
+uv run purgeproof lint s3://eu-lake-prod/silver/customers --pii-columns email,iban
+uv run purgeproof verify s3://eu-lake-prod/silver/customers --subjects erased.txt --receipt-out art17.receipt.json</code></pre>
+      </div>
+    </div>
+
+    <section id="blind-spots">
+      <div class="container">
+        <h2>6 Ways <code>DELETE</code> + <code>VACUUM</code> Still Leave Erased PII Behind</h2>
+        <p class="lead">Verified across Apache Iceberg v1–v3, Delta Lake 3.x/4.x, AWS S3, Azure ADLS Gen2 / Fabric OneLake, and GCS.</p>
+        <div class="grid">
+          <div class="card">
+            <span class="tag tag-crit">DELETION VECTORS &amp; ENGINE BUGS</span>
+            <h3>Logical Deletes ≠ Physical Scrub</h3>
+            <p>Active Iceberg v2/v3 Puffin DVs and Delta Deletion Vectors keep raw bytes inside Parquet. Detects Liquid Clustering <code>delta-io/delta #8082</code> silent REORG no-ops, ClickHouse <code>#118113</code> inverted delete bounds, and <code>apache/iceberg #18618</code>.</p>
+          </div>
+          <div class="card">
+            <span class="tag">ICEBERG AVRO MANIFESTS</span>
+            <h3><code>truncate(16)</code> PII Prefix Leaks</h3>
+            <p>Default metrics write verbatim 16-char prefixes of erased emails/IBANs into Avro <code>lower_bounds</code> / <code>upper_bounds</code> and Manifest Lists. Setting <code>metrics=none</code> is prospective only.</p>
+          </div>
+          <div class="card">
+            <span class="tag">DELTA TRANSACTION LOGS</span>
+            <h3><code>VACUUM</code> Never Cleans <code>_delta_log/</code></h3>
+            <p>Audits <code>_delta_log/*.json</code>, <code>.checkpoint*.parquet</code>, V2 <code>_sidecars/*.parquet</code> min/max stats, and literal <code>commitInfo</code> <code>WHERE email = '...'</code> DELETE predicates persisting 30+ days.</p>
+          </div>
+          <div class="card">
+            <span class="tag tag-crit">AWS &amp; EU SOVEREIGN S3</span>
+            <h3>Noncurrent Object Versions</h3>
+            <p>On versioned S3 buckets (AWS, Hetzner, STACKIT, OVH, Ceph, MinIO), <code>VACUUM</code> writes a Delete Marker while keeping erased Parquet readable forever. Hybrid S3 Inventory + targeted <code>list_object_versions</code> catches every version.</p>
+          </div>
+          <div class="card">
+            <span class="tag">AZURE ADLS GEN2 &amp; ONELAKE</span>
+            <h3>HNS Soft-Delete (Not Versioning)</h3>
+            <p>ADLS Gen2 HNS does not support Blob Versioning. PurgeProof inspects Blob/Container Soft Delete and Fabric OneLake's non-purgeable 7-day window with exact expiry reporting.</p>
+          </div>
+          <div class="card">
+            <span class="tag">GOOGLE CLOUD STORAGE</span>
+            <h3>Non-Purgeable 7-Day Soft Delete</h3>
+            <p>GCS forbids early permanent deletion of soft-deleted generations. PurgeProof reports exact <code>hard_delete_time</code> UTC timestamps and emits <code>--clear-soft-delete</code> remediation for future erasures.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="demo">
+      <div class="container">
+        <h2>Interactive Zero-PII Output Demo</h2>
+        <p class="lead">Zero backend, zero file uploads, 100% synthetic RFC 2606 data. Inspect exact JSON findings, surgical SQL/CLI plans, and air-gapped Ed25519 receipts across 4 scenarios.</p>
+        <div class="demo-shell">
+          <div class="demo-bar">
+            <div class="tab-group">
+              <button class="tab-btn active" type="button" data-scenario="iceberg">1. Iceberg truncate(16) + #118113</button>
+              <button class="tab-btn" type="button" data-scenario="delta">2. Delta V2 Sidecar + #8082</button>
+              <button class="tab-btn" type="button" data-scenario="s3shadow">3. S3 Noncurrent Version</button>
+              <button class="tab-btn" type="button" data-scenario="clean">4. Clean Zero-Residual</button>
+            </div>
+            <div class="tab-group">
+              <button class="tab-btn active" type="button" data-view="json">Audit JSON</button>
+              <button class="tab-btn" type="button" data-view="plan">Surgical Plan</button>
+              <button class="tab-btn" type="button" data-view="receipt">Ed25519 Receipt</button>
+            </div>
+          </div>
+          <div class="demo-body">
+            <div id="demo-cmd" class="demo-cmd"></div>
+            <pre><code id="demo-output"></code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="benchmarks">
+      <div class="container">
+        <h2>Verified Benchmarks: 16.09 GiB Local &amp; 50 TB S3 Economics</h2>
+        <p class="lead">
+          4-Tier Parquet Byte-Range Scanner (Manifest Prune → Native Split Block Bloom Filter → Thrift <code>encoding_stats</code> Streaming Dictionary-Page-First → Single-Column Fallback) measured on 32-column wide tables with <code>metrics=none</code>.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Workload (<code>large</code>: 16.09 GiB total)</th>
+                <th>Bytes Read</th>
+                <th>Wall-Clock (Speedup)</th>
+                <th>Effective Throughput</th>
+                <th>Isolated Peak RSS</th>
+                <th>Recall / Raw PII</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Naive Full-File Scan (<code>13.22 GiB</code>, 24M rows)</td>
+                <td><code>13,535.2 MiB</code> (100%)</td>
+                <td><code>6.256s</code> (1.0x)</td>
+                <td><code>2.11 GiB/s</code></td>
+                <td>—</td>
+                <td>100% / 0</td>
+              </tr>
+              <tr>
+                <td><strong>PurgeProof Dict-Page-First</strong> (<code>13.22 GiB</code>)</td>
+                <td class="highlight"><code>17.9 MiB</code> (0.13%)</td>
+                <td class="highlight"><code>0.435s</code> (14.4x)</td>
+                <td class="highlight"><code>30.41 GiB/s</code> (55.2M rows/s)</td>
+                <td class="highlight"><code>95.1 MiB</code></td>
+                <td class="highlight">100% / 0</td>
+              </tr>
+              <tr>
+                <td><strong>PurgeProof Native Bloom</strong> (<code>1.81 GiB</code> PLAIN)</td>
+                <td class="highlight"><code>8.7 MiB</code> (0.47%)</td>
+                <td class="highlight"><code>0.088s</code> (9.7x)</td>
+                <td class="highlight"><code>20.63 GiB/s</code></td>
+                <td><code>&lt; 100 MiB</code></td>
+                <td class="highlight">100% / 0</td>
+              </tr>
+              <tr>
+                <td><strong>500k-Row S3 Inventory Parquet Sweep</strong></td>
+                <td>Projected cols</td>
+                <td class="highlight"><code>0.266s</code></td>
+                <td><code>1.88M rows/s</code></td>
+                <td><code>&lt; 100 MiB</code></td>
+                <td class="highlight">5/5 / 0</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 style="margin-top:28px;">Estimated Production Execution Times on AWS S3 (In-VPC <code>eu-central-1</code>)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>S3 Lakehouse Size (200 MB avg files)</th>
+                <th>Naive Full Scan</th>
+                <th>PurgeProof Bytes Read</th>
+                <th>S3 Range GETs (Cost)</th>
+                <th>PurgeProof Est. Wall-Clock (1 Node)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>1 TB</strong> (5,000 files)</td><td>~5.5 min</td><td>~1.4–6 GiB</td><td>~10,050 (&lt;$0.01)</td><td class="highlight">~3–6 sec</td></tr>
+              <tr><td><strong>10 TB</strong> (50,000 files)</td><td>~55 min</td><td>~14–60 GiB</td><td>~100,500 (~$0.04)</td><td class="highlight">~30–45 sec</td></tr>
+              <tr><td><strong>50 TB</strong> (250,000 files)</td><td>~4.5–5.0 hrs</td><td>~68–300 GiB</td><td>~502,000 (~$0.20)</td><td class="highlight">~1.5–2.5 min (~1 min @ 128)</td></tr>
+              <tr><td><strong>200 TB</strong> (1,000,000 files)</td><td>~18–20 hrs</td><td>~270–1,200 GiB</td><td>~2,010,000 (~$0.80)</td><td class="highlight">~5–8 min</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p style="color:var(--muted);font-size:0.88rem;margin-top:12px;">
+          Full reproducible benchmark harness &amp; methodology: <a href="https://github.com/timor-dataworks/purgeproof/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noopener">docs/BENCHMARKS.md</a> · 5-Layer Zero-Mutation Security Proof: <a href="https://github.com/timor-dataworks/purgeproof/blob/main/tests/test_zero_mutation_invariant.py" target="_blank" rel="noopener">tests/test_zero_mutation_invariant.py</a>
+        </p>
+      </div>
+    </section>
+
+    <section>
+      <div class="container">
+        <div class="cta-box">
+          <h2>Need a Fixed-Scope GDPR Art. 17 Lakehouse Diagnostic?</h2>
+          <p class="lead" style="margin-bottom:20px;">
+            Run the Apache 2.0 CLI on your staging tables today, or book a 15-minute architecture review with <strong>Timor Ossevorth</strong> (Senior Cloud Data Architect, Germany) for In-VPC production audits, DPO evidence bundles, and Iceberg/Delta RTBF pipelines.
+          </p>
+          <div class="actions" style="margin-bottom:0;">
+            <a class="btn btn-primary" href="mailto:timor@timor-dataworks.com?subject=PurgeProof%20Architecture%20Review">Email timor@timor-dataworks.com</a>
+            <a class="btn btn-secondary" href="https://www.linkedin.com/in/timor-dataworks" target="_blank" rel="noopener">Connect on LinkedIn</a>
+            <a class="btn btn-secondary" href="https://www.timor-dataworks.com" target="_blank" rel="noopener">timor-dataworks.com</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-row">
+      <div>© 2026 Timor Ossevorth Dataworks · Apache 2.0 · Zero cookies, zero trackers.</div>
+      <div class="nav-links">
+        <a href="/blog/">Blog</a>
+        <a href="/blog/rss.xml">RSS</a>
+        <a href="https://github.com/timor-dataworks/purgeproof" target="_blank" rel="noopener">GitHub</a>
+        <a href="/impressum.html">Impressum</a>
+        <a href="/datenschutz.html">Privacy Policy</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/demo.js"></script>
+</body>
+</html>

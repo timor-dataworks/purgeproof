@@ -16,3 +16,6 @@ build/
 fixtures/generated/
 benchmarks/generated/
 benchmarks/results/
+site/sitemap.xml
+site/blog/*
+!site/blog/posts/
