@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "purgeproof"
-version = "0.1.0"
+version = "0.1.1"
 description = "Read-only, Spark-free Iceberg & Delta Lake GDPR Art. 17 zero-residual verifier and remediation planner."
 readme = "README.md"
 license = { text = "Apache-2.0" }

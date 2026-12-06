@@ -1,6 +1,6 @@
 image:
   repository: registry.internal.example/purgeproof
-  tag: "0.1.0"
+  tag: "0.1.1"
   pullPolicy: IfNotPresent
 
 schedule: "0 3 * * *"

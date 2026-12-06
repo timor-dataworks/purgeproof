@@ -2,6 +2,13 @@
 
 All notable changes to `PurgeProof` are documented in this file.
 
+## [0.1.1] - 2026-12-06
+
+### Added
+- Multi-arch (`linux/amd64`, `linux/arm64`) non-root Docker release workflow publishing to GHCR (`ghcr.io/timor-dataworks/purgeproof`) plus offline air-gapped `.docker.tar.gz` release tarball and `SHA256SUMS.txt`.
+- 5-layer automated Zero-Mutation-Liability security test suite (`tests/test_zero_mutation_invariant.py`) covering static AST checks, protocol surface, OS read-only filesystem (`0555`/`0444`), runtime `moto` S3 read-only allowlist proxy, and IAM/Helm policies.
+- Public OSS launch documentation (`SECURITY.md`, `CONTRIBUTING.md`, `docs/gtm/`).
+
 ## [0.1.0] - 2026-12-06
 
 ### Added
