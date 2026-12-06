@@ -1,0 +1,91 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --extra dev --extra parquet
+      - run: uv run ruff check src tests fixtures benchmarks
+      - run: uv run ruff format --check src tests fixtures benchmarks
+      - run: uv run mypy src benchmarks
+      - run: uv run pytest -v
+      - name: Smoke-test air-gapped non-root Docker image
+        run: |
+          docker build -f deploy/Dockerfile -t purgeproof:release-check .
+          docker run --rm --read-only --network none purgeproof:release-check --version
+          docker run --rm --read-only --network none purgeproof:release-check --help > /dev/null
+
+  build-and-publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build wheel and sdist
+        run: uv build
+      - name: Set up QEMU & Docker Buildx
+        uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Extract Docker metadata (tags & OCI labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=${{ github.ref_name }}
+            type=raw,value=latest
+      - name: Build & push multi-arch Docker image (linux/amd64, linux/arm64) to GHCR
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Export air-gapped Docker tarball (linux/amd64) & SHA-256 checksums
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          docker buildx build \
+            --platform linux/amd64 \
+            --file deploy/Dockerfile \
+            --tag "purgeproof:$TAG" \
+            --load .
+          docker save "purgeproof:$TAG" | gzip -9 > "dist/purgeproof-$TAG-linux-amd64.docker.tar.gz"
+          cd dist && sha256sum * > SHA256SUMS.txt
+      - name: Create GitHub Release with wheel, sdist, Docker tarball & SHA-256 checksums
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt

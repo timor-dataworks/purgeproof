@@ -4,6 +4,17 @@
 
 > **Zero mutation liability:** `PurgeProof` is read-only by construction (no `put`/`delete` calls anywhere in the package) and runs 100% inside your EU VPC / air-gapped environment with zero raw PII in logs, reports, or signed receipts.
 
+## Verified Performance ([docs/BENCHMARKS.md](./docs/BENCHMARKS.md))
+
+Measured on a 32-column wide Iceberg v3 lakehouse (`write.metadata.metrics.default = 'none'`, zero manifest pruning) + native Parquet Split Block Bloom Filters + Delta Lake 4.x + 500k-row S3 Inventory:
+
+| Workload (`large`: 16.09 GiB total) | Bytes Read | Wall-Clock | Throughput | Isolated Peak RSS | Recall / Raw PII |
+| :--- | ---: | ---: | ---: | ---: | :---: |
+| **Iceberg 32-Col (`13.22 GiB`, 24M rows)** | **`17.9 MiB` (`0.13%`)** | **`0.435s` (`14.4x` vs naive)** | **`30.41 GiB/s`** | **`95.1 MiB`** | `100%` / `0` |
+| **`PLAIN` + Native Bloom (`1.81 GiB`, 3.2M rows)** | **`8.7 MiB` (`0.47%`)** | **`0.088s` (`9.7x` vs naive)** | **`20.63 GiB/s`** | `< 100 MiB` | `100%` / `0` |
+| **500k-Row S3 Inventory Parquet Sweep** | Projected cols | **`0.266s`** | `1.88M rows/s` | `< 100 MiB` | `5/5` / `0` |
+| **Projected 50 TB S3 `eu-central-1` (1 Node)** | `~68–300 GiB` | **`~1.5–2.5 min`** (`~$0.20` GETs) | — | `< 250 MiB` | Zero FN |
+
 ## Quick Start
 
 ```bash
